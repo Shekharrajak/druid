@@ -46,6 +46,7 @@ import org.apache.iceberg.PartitionKey;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.data.GenericRecord;
@@ -325,6 +326,60 @@ public class IcebergInputSourceArrowModeTest
   }
 
   @Test
+  public void testUnsetArrowBatchSizeSurvivesSerde() throws IOException
+  {
+    final ObjectMapper mapper = new DefaultObjectMapper();
+    mapper.registerSubtypes(
+        new NamedType(LocalCatalog.class, LocalCatalog.TYPE_KEY),
+        new NamedType(IcebergInputSource.class, IcebergInputSource.TYPE_KEY)
+    );
+    final IcebergInputSource roundTripped = (IcebergInputSource) mapper.readValue(
+        mapper.writeValueAsBytes(arrowSourceWithoutBatchSize()),
+        InputSource.class
+    );
+    Assertions.assertNull(roundTripped.getArrowBatchSize());
+  }
+
+  @Test
+  public void testResolveArrowBatchSize()
+  {
+    final Map<String, String> withProperty = ImmutableMap.of(TableProperties.PARQUET_BATCH_SIZE, "777");
+    Assertions.assertEquals(
+        TableProperties.PARQUET_BATCH_SIZE_DEFAULT,
+        IcebergInputSource.resolveArrowBatchSize(null, ImmutableMap.of())
+    );
+    Assertions.assertEquals(777, IcebergInputSource.resolveArrowBatchSize(null, withProperty));
+    Assertions.assertEquals(512, IcebergInputSource.resolveArrowBatchSize(512, withProperty));
+    Assertions.assertThrows(
+        DruidException.class,
+        () -> IcebergInputSource.resolveArrowBatchSize(null, ImmutableMap.of(TableProperties.PARQUET_BATCH_SIZE, "abc"))
+    );
+    Assertions.assertThrows(
+        DruidException.class,
+        () -> IcebergInputSource.resolveArrowBatchSize(null, ImmutableMap.of(TableProperties.PARQUET_BATCH_SIZE, "0"))
+    );
+  }
+
+  @Test
+  public void testReaderUsesTableBatchSizeWhenUnset() throws IOException
+  {
+    testCatalog.retrieveCatalog()
+               .loadTable(tableIdentifier)
+               .updateProperties()
+               .set(TableProperties.PARQUET_BATCH_SIZE, "777")
+               .commit();
+    final InputRowSchema inputRowSchema = new InputRowSchema(
+        new TimestampSpec(null, null, DateTimes.utc(0L)),
+        DimensionsSpec.builder().build(),
+        ColumnsFilter.all()
+    );
+
+    final InputSourceReader reader =
+        arrowSourceWithoutBatchSize().reader(inputRowSchema, null, FileUtils.createTempDir());
+    Assertions.assertEquals(777, ((IcebergArrowInputSourceReader) reader).getBatchSize());
+  }
+
+  @Test
   public void testDefaultsToStandardModeWhenArrowUnset()
   {
     final IcebergInputSource src = new IcebergInputSource(
@@ -360,6 +415,11 @@ public class IcebergInputSourceArrowModeTest
         true,
         512
     );
+  }
+
+  private IcebergInputSource arrowSourceWithoutBatchSize()
+  {
+    return new IcebergInputSource(TABLENAME, NAMESPACE, null, testCatalog, null, null, null, true, null);
   }
 
   private void createAndLoadTable(TableIdentifier id) throws IOException

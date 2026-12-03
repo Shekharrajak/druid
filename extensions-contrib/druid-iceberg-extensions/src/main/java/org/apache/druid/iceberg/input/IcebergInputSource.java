@@ -21,7 +21,9 @@ package org.apache.druid.iceberg.input;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
+import com.google.common.primitives.Ints;
 import org.apache.druid.common.config.Configs;
 import org.apache.druid.data.input.InputFormat;
 import org.apache.druid.data.input.InputRow;
@@ -35,6 +37,7 @@ import org.apache.druid.data.input.InputStats;
 import org.apache.druid.data.input.SplitHintSpec;
 import org.apache.druid.data.input.impl.SplittableInputSource;
 import org.apache.druid.error.DruidException;
+import org.apache.druid.error.InvalidInput;
 import org.apache.druid.iceberg.filter.IcebergFilter;
 import org.apache.druid.java.util.common.CloseableIterators;
 import org.apache.druid.java.util.common.RE;
@@ -43,6 +46,7 @@ import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.TableScan;
 import org.apache.iceberg.io.CloseableIterable;
 import org.joda.time.DateTime;
@@ -56,6 +60,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -84,7 +89,8 @@ public class IcebergInputSource implements SplittableInputSource<List<String>>
   private final DateTime snapshotTime;
   private final ResidualFilterMode residualFilterMode;
   private final boolean useArrowReader;
-  private final int arrowBatchSize;
+  @Nullable
+  private final Integer arrowBatchSize;
 
   @Nullable
   private final InputSourceFactory warehouseSource;
@@ -111,9 +117,7 @@ public class IcebergInputSource implements SplittableInputSource<List<String>>
     this.snapshotTime = snapshotTime;
     this.residualFilterMode = Configs.valueOrDefault(residualFilterMode, ResidualFilterMode.IGNORE);
     this.useArrowReader = Boolean.TRUE.equals(useArrowReader);
-    this.arrowBatchSize = arrowBatchSize != null && arrowBatchSize > 0
-                          ? arrowBatchSize
-                          : IcebergArrowInputSourceReader.DEFAULT_BATCH_SIZE;
+    this.arrowBatchSize = arrowBatchSize != null && arrowBatchSize > 0 ? arrowBatchSize : null;
     this.warehouseSource = warehouseSource;
 
     this.delegate = this.useArrowReader
@@ -176,10 +180,36 @@ public class IcebergInputSource implements SplittableInputSource<List<String>>
     return useArrowReader;
   }
 
+  @Nullable
   @JsonProperty
-  public int getArrowBatchSize()
+  public Integer getArrowBatchSize()
   {
     return arrowBatchSize;
+  }
+
+  /**
+   * Rows per Arrow batch: the spec value if set, otherwise the table's {@code read.parquet.vectorization.batch-size}
+   * property, which Iceberg defaults to 5000.
+   */
+  @VisibleForTesting
+  static int resolveArrowBatchSize(@Nullable final Integer specBatchSize, final Map<String, String> tableProperties)
+  {
+    if (specBatchSize != null) {
+      return specBatchSize;
+    }
+    final String value = tableProperties.get(TableProperties.PARQUET_BATCH_SIZE);
+    if (value == null) {
+      return IcebergArrowInputSourceReader.DEFAULT_BATCH_SIZE;
+    }
+    final Integer batchSize = Ints.tryParse(value.trim());
+    if (batchSize == null || batchSize <= 0) {
+      throw InvalidInput.exception(
+          "Table property [%s] must be a positive integer, got [%s]",
+          TableProperties.PARQUET_BATCH_SIZE,
+          value
+      );
+    }
+    return batchSize;
   }
 
   @Override
@@ -653,7 +683,7 @@ public class IcebergInputSource implements SplittableInputSource<List<String>>
           snapshotTime,
           icebergCatalog.isCaseSensitive(),
           inputRowSchema,
-          arrowBatchSize,
+          resolveArrowBatchSize(arrowBatchSize, table.properties()),
           residualFilterMode
       );
     }

@@ -19,6 +19,7 @@
 
 package org.apache.druid.iceberg.input;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.Maps;
 import org.apache.arrow.vector.FieldVector;
 import org.apache.druid.data.input.ColumnsFilter;
@@ -36,6 +37,7 @@ import org.apache.iceberg.CombinedScanTask;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.TableScan;
 import org.apache.iceberg.arrow.vectorized.ArrowReader;
 import org.apache.iceberg.arrow.vectorized.ColumnVector;
@@ -69,7 +71,7 @@ import java.util.stream.Collectors;
  */
 public class IcebergArrowInputSourceReader implements InputSourceReader
 {
-  static final int DEFAULT_BATCH_SIZE = 1024;
+  static final int DEFAULT_BATCH_SIZE = TableProperties.PARQUET_BATCH_SIZE_DEFAULT;
 
   private final Table table;
   @Nullable
@@ -110,6 +112,12 @@ public class IcebergArrowInputSourceReader implements InputSourceReader
     this.schema = schema;
     this.batchSize = batchSize;
     this.residualFilterMode = residualFilterMode;
+  }
+
+  @VisibleForTesting
+  int getBatchSize()
+  {
+    return batchSize;
   }
 
   @Override

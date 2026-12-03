@@ -315,13 +315,14 @@ public class IcebergArrowInputSourceReaderTest
     }
     writeRows(table, data);
 
+    // Smaller than the row count, so the read spans several batches.
     final IcebergArrowInputSourceReader reader = new IcebergArrowInputSourceReader(
         table,
         null,
         null,
         true,
         INPUT_SCHEMA,
-        IcebergArrowInputSourceReader.DEFAULT_BATCH_SIZE
+        1024
     );
 
     final List<InputRow> rows = readAll(reader);

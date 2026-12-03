@@ -247,7 +247,7 @@ By default the Iceberg input source resolves the snapshot to a list of data file
 | Property | Description | Default |
 |----------|-------------|---------|
 | `useArrowReader` | Read the table with Iceberg's vectorized Arrow reader. | `false` |
-| `arrowBatchSize` | Rows per Arrow batch. Only applies when `useArrowReader` is `true`. | `1024` |
+| `arrowBatchSize` | Rows per Arrow batch. Only applies when `useArrowReader` is `true`. If not set, uses the table property `read.parquet.vectorization.batch-size`. | `5000` |
 
 Example:
 ```json
